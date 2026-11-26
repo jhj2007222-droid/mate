@@ -72,6 +72,11 @@
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--card2);border:1px solid var(--line);padding:12px 18px;border-radius:999px;font-size:14px;z-index:1100;opacity:0;transition:.3s;pointer-events:none;max-width:90%}
   .toast.on{opacity:1}
   .note{font-size:12px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-top:10px;line-height:1.5}
+  .hint{font-size:12.5px;color:var(--gold);background:#2a2614;border:1px solid #6b5a25;border-radius:14px;padding:9px 12px;margin:-2px 0 8px;line-height:1.55}
+  .hint b{color:var(--gold)}
+  .sync{font-size:12px;color:var(--sub);text-align:center;margin:0 0 8px}
+  .sync .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:5px;vertical-align:middle;animation:blink 1.6s infinite}
+  @keyframes blink{50%{opacity:.25}}
   .mk{background:var(--gold);color:#111;font-weight:700;font-size:12px;padding:3px 8px;border-radius:999px;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px #0006}
   .mk.me{background:var(--blue);color:#fff}
   .mk.sos{background:var(--red);color:#fff}
@@ -93,7 +98,8 @@
     <div class="center" style="margin-top:20px"><span class="badge">친구끼리 쓰는 안전 귀가 앱</span></div>
     <h1>🌙 동행메이트</h1>
     <p class="center muted" style="margin-top:0">늦은 밤 귀갓길, 혼자가 아니도록</p>
-    <div class="field"><label>모임 코드 (같은 코드를 입력한 친구끼리만 보여요)</label><input id="j-group" placeholder="예: kiu-team1" maxlength="30"></div>
+    <div class="field"><label>모임 코드 (같은 코드를 입력한 친구끼리만 보여요)</label><input id="j-group" placeholder="예: kiu-team1" maxlength="30" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+    <div class="hint">💡 <b>안내받은(적혀 있는) 모임 코드를 그대로 입력하면 돼요.</b><br>영어 대문자·소문자도 똑같이 써야 같은 모임으로 들어가요.<br>처음 모임을 만드는 거라면 원하는 코드를 새로 정해서 친구들에게 알려 주세요.</div>
     <div class="row">
       <div class="field"><label>닉네임</label><input id="j-nick" placeholder="예: 윤하늘" maxlength="12"></div>
       <div class="field"><label>학과</label><input id="j-dept" placeholder="예: 간호학과" maxlength="15"></div>
@@ -161,6 +167,7 @@
   <!-- 친구 위치 지도 -->
   <section class="screen" id="s-map">
     <header class="bar"><button class="back" data-go="home">←</button><h2>친구 위치</h2><span class="ph"></span></header>
+    <div class="sync" id="m-sync"><span class="dot"></span>새로고침 없이 자동으로 갱신돼요</div>
     <div id="map2" style="height:380px;border-radius:20px;overflow:hidden;border:1px solid var(--line);margin-bottom:12px"></div>
     <div id="m-list"></div>
   </section>
@@ -295,14 +302,40 @@ async function enter(){
   }catch(e){ console.error(e); toast("저장 실패: Firestore 규칙을 확인해 주세요"); }
   $("#h-me").textContent = `${me.dept}${me.year? " "+me.year+"학번":""} · ${me.nick}`;
   $("#h-group").textContent = "모임: "+group;
-  unsubs.push(onSnapshot(gcol("members"), s=>{ members={}; s.forEach(d=>members[d.id]=d.data()); renderMembers(); }));
-  unsubs.push(onSnapshot(gcol("trips"), s=>{ trips={}; s.forEach(d=>trips[d.id]={id:d.id,...d.data()}); renderTrips(); }));
-  unsubs.push(onSnapshot(gcol("locs"), s=>{ locs={}; s.forEach(d=>locs[d.id]=d.data()); renderLocs(); }));
-  unsubs.push(onSnapshot(gcol("events"), s=>{
-    s.docChanges().forEach(ch=>{ const ev={id:ch.doc.id,...ch.doc.data()}; handleEvent(ev, ch.type); });
-  }));
+  subscribe();
   show("home");
 }
+
+/* 실시간 구독 — 화면이 다시 켜지거나 인터넷이 다시 연결되면 새로 연결 */
+let lastSync=0;
+function markSync(){ lastSync=now(); updateSync(); }
+function updateSync(){
+  const el=$("#m-sync"); if(!el) return;
+  el.innerHTML = `<span class="dot"></span>새로고침 없이 자동으로 갱신돼요` + (lastSync? ` · 마지막 수신 ${new Date(lastSync).toLocaleTimeString("ko-KR")}` : "");
+}
+function subscribe(){
+  unsubs.forEach(u=>u()); unsubs=[];
+  unsubs.push(onSnapshot(gcol("members"), s=>{ members={}; s.forEach(d=>members[d.id]=d.data()); renderMembers(); markSync(); }));
+  unsubs.push(onSnapshot(gcol("trips"), s=>{ trips={}; s.forEach(d=>trips[d.id]={id:d.id,...d.data()}); renderTrips(); markSync(); }));
+  unsubs.push(onSnapshot(gcol("locs"), s=>{
+    locs={}; s.forEach(d=>locs[d.id]=d.data());
+    if(watchId!==null && lastPos) locs[uid] = { ...(locs[uid]||{}), nick:me.nick, lat:lastPos.coords.latitude, lng:lastPos.coords.longitude, acc:Math.round(lastPos.coords.accuracy), ts:locs[uid]?.ts||now(), to:$("#sh-to").value.trim(), sos:!!mySos };
+    renderLocs(); markSync();
+  }));
+  unsubs.push(onSnapshot(gcol("events"), s=>{
+    s.docChanges().forEach(ch=>{ const ev={id:ch.doc.id,...ch.doc.data()}; handleEvent(ev, ch.type); });
+    markSync();
+  }));
+}
+let hiddenAt=0;
+document.addEventListener("visibilitychange", ()=>{
+  if(document.visibilityState==="hidden"){ hiddenAt=now(); return; }
+  if(!uid || !me || !group || !unsubs.length) return;
+  // 잠깐(20초 이상) 나갔다 오면 연결을 새로 맺어서 최신 위치를 바로 받아옴
+  if(now()-hiddenAt > 20000) subscribe();
+  renderLocs();
+});
+window.addEventListener("online", ()=>{ if(uid && me && group && unsubs.length){ subscribe(); toast("다시 연결됐어요"); } });
 
 /* ---------- 멤버 / 홈 ---------- */
 function renderMembers(){
@@ -399,18 +432,37 @@ function initMap(id){
   maps[id].invalidateSize();
   renderLocs(true);
 }
+const markers={}; // markers[지도id][친구id] = {m:마커, c:정확도원, html}
 function renderLocs(fit){
   const live = Object.entries(locs).filter(([,l])=>now()-l.ts<LIVE_MS);
+  const liveIds = new Set(live.map(([id])=>id));
   $("#h-live").textContent = live.length;
   for(const id of Object.keys(maps)){
-    layers[id].clearLayers();
+    const ms = markers[id] ||= {};
+    // 공유를 끝낸 친구 마커는 지우기
+    for(const lid of Object.keys(ms)) if(!liveIds.has(lid)){
+      layers[id].removeLayer(ms[lid].m); if(ms[lid].c) layers[id].removeLayer(ms[lid].c); delete ms[lid];
+    }
     const pts=[];
     live.forEach(([lid,l])=>{
       const cls = l.sos ? "mk sos" : lid===uid ? "mk me" : "mk";
       const label = (lid===uid?"나":esc(l.nick)) + (l.sos?" 🚨":"");
-      L.marker([l.lat,l.lng],{icon:L.divIcon({className:"",html:`<div class="${cls}">${label}</div>`,iconSize:null})})
-        .bindPopup(`<b>${esc(l.nick)}</b><br>${l.to?"→ "+esc(l.to)+"<br>":""}${ago(l.ts)} 갱신`).addTo(layers[id]);
-      if(l.acc) L.circle([l.lat,l.lng],{radius:Math.min(l.acc,200),color:"#5aa9ff",weight:1,fillOpacity:.08}).addTo(layers[id]);
+      const html = `<div class="${cls}">${label}</div>`;
+      const pop = `<b>${esc(l.nick)}</b><br>${l.to?"→ "+esc(l.to)+"<br>":""}${ago(l.ts)} 갱신`;
+      let e = ms[lid];
+      if(!e){
+        e = ms[lid] = { m:L.marker([l.lat,l.lng],{icon:L.divIcon({className:"",html,iconSize:null})}).bindPopup(pop).addTo(layers[id]), c:null, html };
+      }else{
+        // 마커를 새로 만들지 않고 자리만 옮김 → 열어 둔 말풍선이 닫히지 않음
+        e.m.setLatLng([l.lat,l.lng]);
+        if(e.html!==html){ e.m.setIcon(L.divIcon({className:"",html,iconSize:null})); e.html=html; }
+        e.m.setPopupContent(pop);
+      }
+      if(l.acc){
+        const r=Math.min(l.acc,200);
+        if(!e.c) e.c=L.circle([l.lat,l.lng],{radius:r,color:"#5aa9ff",weight:1,fillOpacity:.08}).addTo(layers[id]);
+        else { e.c.setLatLng([l.lat,l.lng]); e.c.setRadius(r); }
+      }else if(e.c){ layers[id].removeLayer(e.c); e.c=null; }
       pts.push([l.lat,l.lng]);
     });
     if(fit===true && pts.length) maps[id].fitBounds(pts,{padding:[40,40],maxZoom:17});
@@ -418,16 +470,30 @@ function renderLocs(fit){
   $("#m-list").innerHTML = live.length ? live.map(([lid,l])=>`<div class="card"><div class="top"><span class="nm">${lid===uid?"나":esc(l.nick)}</span>${l.sos?'<span class="tag" style="color:var(--red);border-color:var(--red)">SOS</span>':'<span class="tag">귀가 중</span>'}</div><div class="rt">${l.to?"→ "+esc(l.to)+" · ":""}${ago(l.ts)} 갱신</div></div>`).join("")
     : `<div class="empty">지금 위치를 공유 중인 친구가 없어요</div>`;
 }
-setInterval(()=>{ if(group) renderLocs(); }, 30000);
+setInterval(()=>{ if(group && document.visibilityState==="visible") renderLocs(); }, 5000); // "몇 초 전 갱신" 글자도 계속 바뀌게
 
 /* ---------- 위치 공유 ---------- */
-let watchId=null, lastSent=0, lastPos=null, shareStart=0, timerInt=null, wakeLock=null;
+let watchId=null, lastSent=0, lastPos=null, shareStart=0, timerInt=null, wakeLock=null, beatInt=null;
+const GEO_OPT = { enableHighAccuracy:true, maximumAge:5000, timeout:20000 };
 async function keepAwake(){ try{ if("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); }catch{} }
-document.addEventListener("visibilitychange", ()=>{ if(watchId!==null && document.visibilityState==="visible") keepAwake(); });
+document.addEventListener("visibilitychange", ()=>{
+  if(watchId===null || document.visibilityState!=="visible") return;
+  keepAwake();
+  // 아이폰은 화면이 꺼졌다 켜지면 위치 추적이 멈춰 있을 수 있어서 다시 시작
+  navigator.geolocation.clearWatch(watchId);
+  watchId = navigator.geolocation.watchPosition(p=>sendLoc(p), ()=>{}, GEO_OPT);
+  navigator.geolocation.getCurrentPosition(p=>sendLoc(p,true), ()=>{}, GEO_OPT);
+});
 
 async function sendLoc(pos, force){
   lastPos = pos;
   $("#sh-acc").textContent = `±${Math.round(pos.coords.accuracy)}m`;
+  // 내 화면의 내 마커는 서버를 기다리지 않고 바로 움직이기
+  if(watchId!==null){
+    locs[uid] = { ...(locs[uid]||{}), nick:me.nick, lat:pos.coords.latitude, lng:pos.coords.longitude, acc:Math.round(pos.coords.accuracy), ts:locs[uid]?.ts||now(), to:$("#sh-to").value.trim(), sos:!!mySos };
+    renderLocs();
+    if(maps.map && $("#s-share").classList.contains("on")) maps.map.panTo([pos.coords.latitude,pos.coords.longitude],{animate:true});
+  }
   if(!force && now()-lastSent < 8000) return;
   lastSent = now();
   try{
@@ -441,8 +507,14 @@ function startSharing(){
   watchId = navigator.geolocation.watchPosition(
     p=>{ if(!shareStart){ shareStart=now(); onShareOn(); } sendLoc(p); },
     err=>{ toast(err.code===1 ? "위치 권한을 허용해 주세요 (설정 → Safari → 위치)" : "위치를 찾지 못했어요"); if(!shareStart) stopSharing(false); },
-    { enableHighAccuracy:true, maximumAge:5000, timeout:20000 }
+    GEO_OPT
   );
+  // 가만히 서 있어도(신호 대기 등) 15초마다 위치를 다시 보내서 친구 화면에서 "오래된 위치"가 되지 않게
+  clearInterval(beatInt);
+  beatInt = setInterval(()=>{
+    if(watchId===null) return;
+    navigator.geolocation.getCurrentPosition(p=>sendLoc(p,true), ()=>{ if(lastPos) sendLoc(lastPos,true); }, GEO_OPT);
+  }, 15000);
 }
 function onShareOn(){
   keepAwake();
@@ -453,7 +525,7 @@ function onShareOn(){
 }
 async function stopSharing(arrived){
   if(watchId!==null) navigator.geolocation.clearWatch(watchId);
-  watchId=null; shareStart=0; clearInterval(timerInt);
+  watchId=null; shareStart=0; clearInterval(timerInt); clearInterval(beatInt);
   try{ wakeLock && wakeLock.release(); }catch{} wakeLock=null;
   $("#sh-state").textContent="꺼짐"; $("#sh-on").textContent=""; $("#sh-timer").textContent="-";
   $("#sh-start").style.display=""; $("#sh-arrive").style.display="none"; $("#sh-stop").style.display="none";
@@ -511,6 +583,7 @@ function beep(){
   try{ navigator.vibrate && navigator.vibrate([400,200,400,200,400]); }catch{}
 }
 let shownSos=null;
+const seenArrived = new Set();
 function handleEvent(ev, type){
   if(ev.uid===uid) return;
   const dismissed = LS.get("dismissed")||[];
@@ -529,7 +602,8 @@ function handleEvent(ev, type){
     $("#ov").classList.add("on");
     beep();
   }
-  if(ev.type==="arrived" && type==="added" && ev.ts>startedAt-60000){
+  if(ev.type==="arrived" && type==="added" && ev.ts>startedAt-60000 && !seenArrived.has(ev.id)){
+    seenArrived.add(ev.id);
     toast(`💛 ${ev.nick}님이 ${ev.to? ev.to+"에 ":""}안전하게 도착했어요`);
   }
 }
